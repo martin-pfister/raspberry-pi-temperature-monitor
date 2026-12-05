@@ -1,4 +1,4 @@
-# temperature-monitor monitor jobs (supercronic; cwd is /data = the repo's data/ dir)
+# temperature monitor jobs (supercronic; cwd is /data = the repo's data/ dir)
 # Pushover daily status: reintroduced 2026-12-05 (daily status only, as in the
 # old system; credentials come from PUSHOVER_* env in the gitignored .env).
 

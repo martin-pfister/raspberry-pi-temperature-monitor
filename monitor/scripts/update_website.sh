@@ -5,6 +5,9 @@
 #   - index.html is written into the shared `webroot` volume, served by caddy
 gnuplot /app/gnuplot.txt
 
+# SITE_TITLE comes from the environment (.env); shown as <title> and <h1>
+SITE_TITLE="${SITE_TITLE:-Temperatur}"
+
 # FILENAME=website.html
 FILENAME=/srv/webroot/index.html
 
@@ -14,7 +17,7 @@ cat >$FILENAME <<EOL
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Temperatur Temperatur</title>
+    <title>${SITE_TITLE}</title>
     <style>
         body {
             font-family: Arial, sans-serif;
@@ -35,7 +38,7 @@ cat >$FILENAME <<EOL
     </style>
 </head>
 <body>
-    <h1>Temperatur Temperatur</h1>
+    <h1>${SITE_TITLE}</h1>
     <p>Die aktuelle Temperatur betr&auml;gt
 EOL
 echo "$(/usr/local/bin/pcsensor-celsius)°C ($(date +%H:%M) Uhr).</p>">>$FILENAME

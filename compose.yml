@@ -1,13 +1,11 @@
-name: temperature-monitor
-
 services:
   monitor:
     build: ./monitor
-    image: temperature-monitor-monitor
+    image: temperature-monitor
     restart: unless-stopped
     # USB TEMPer sensor: the host udev rule puts the device node into group
-    # `temper` (fixed GID, default 3000 — see docker/README.md); the container
-    # user gets that GID as a supplementary group.
+    # `temper` (fixed GID, default 3000 — see README); the container user gets
+    # that GID as a supplementary group.
     group_add:
       - "${TEMPER_GID:-3000}"
     # allow opening USB device nodes inside the container (usbfs is
@@ -20,11 +18,12 @@ services:
       # sensor still lands inside the container
       - /dev/bus/usb:/dev/bus/usb
       # the repo's data dir: temperature_log lives here and is the cwd of
-      # every cron job (scripts use relative paths, as on the old box)
-      - ../data:/data
+      # every cron job (scripts use relative paths)
+      - ./data:/data
       # rendered website, shared with the caddy service
       - webroot:/srv/webroot
-    # gitignored credentials for the push notifications (optional)
+    # gitignored credentials + settings: PUSHOVER_TOKEN/PUSHOVER_USER,
+    # optional NOTIFY_URL, and SITE_TITLE for the rendered page
     env_file:
       - path: .env
         required: false
@@ -59,7 +58,7 @@ services:
     # Routes:
     #   web -> caddy:80        the temperature page
     #   ssh -> host.docker.internal:22   the Pi's own sshd (TLS-wrapped SSH;
-    #   see the SSH section in docker/README.md for the client-side setup)
+    #   see the SSH section in the README for the client-side setup)
     command: up web=caddy:80 ssh=host.docker.internal:22 --dir /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
@@ -71,6 +70,9 @@ services:
         max-size: "10m"
         max-file: "3"
 
+# fixed volume names (independent of the checkout directory name)
 volumes:
   webroot:
+    name: temperature-monitor-webroot
   tunnel-state:
+    name: temperature-monitor-tunnel-state

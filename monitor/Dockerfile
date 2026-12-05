@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# temperature-monitor monitor: supercronic (cron) + pcsensor (TEMPer USB sensor)
+# Temperature monitor: supercronic (cron) + pcsensor (TEMPer USB sensor)
 # + gnuplot, in one container. Runs as non-root user 1000; USB access is
 # granted by the HOST udev rule (group `temper`, see docker/README.md) plus
 # group_add + device_cgroup_rules in compose.yml. Built for arm64 (Pi).
