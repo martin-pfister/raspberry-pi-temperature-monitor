@@ -62,4 +62,3 @@ cat >>$FILENAME <<EOL
 EOL
 
 rm /tmp/temperature.svg
-
