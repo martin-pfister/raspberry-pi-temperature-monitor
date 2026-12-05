@@ -1,0 +1,8 @@
+# --- editor/system junk ---
+.DS_Store
+
+# --- live credentials (Pushover) — never commit; see docker/.env.example ---
+docker/.env
+
+# --- user data: the live temperature log lives here, not in the repo ---
+data/
