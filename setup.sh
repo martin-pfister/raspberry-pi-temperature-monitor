@@ -130,6 +130,21 @@ EOF
 echo "## wrote .env"
 
 # --- 4. build + start --------------------------------------------------------
+mkdir -p data/webroot data/tunnel-state
+# the tunnel image runs as its own non-root user ("ot") — resolve its uid:gid
+# from the image and hand it the state directory
+if ! sudo docker image inspect ghcr.io/martin-pfister/portable-opentunnel:latest >/dev/null 2>&1; then
+    sudo docker pull ghcr.io/martin-pfister/portable-opentunnel:latest >/dev/null
+fi
+sudo docker create --name ot-passwd-tmp ghcr.io/martin-pfister/portable-opentunnel:latest >/dev/null 2>&1 || true
+OTIDS=$(sudo docker cp ot-passwd-tmp:/etc/passwd - 2>/dev/null | tar -xO 2>/dev/null | awk -F: '$1=="ot"{print $3":"$4}')
+sudo docker rm ot-passwd-tmp >/dev/null 2>&1 || true
+if [ -n "$OTIDS" ]; then
+    sudo chown "$OTIDS" data/tunnel-state
+    echo "## tunnel state dir ready: data/tunnel-state (owner $OTIDS = the image's 'ot' user)"
+else
+    warn "could not resolve the tunnel image's user — if the tunnel container crash-loops, chown data/tunnel-state to its uid (see README troubleshooting)"
+fi
 echo "## building and starting the stack (this can take a few minutes)"
 sudo docker compose up -d --build
 

@@ -35,7 +35,7 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 │   0  8 * * *    /app/send_status.sh                             │
 │                 current temp → Pushover (creds from .env)       │
 └─────────────────────────────────────────────────────────────────┘
-                     │ volume `webroot` (mounted read-only here)
+                     │ volume → bind mount data/webroot (read-only here)
                      ▼
 ┌─ container "caddy" (official caddy:2-alpine) ───────────────────┐
 │ serves /srv/webroot on :80 (TLS is terminated by the tunnel     │
@@ -47,8 +47,8 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 ┌─ container "tunnel" (ghcr.io/martin-pfister/portable-opentunnel) ┐
 │ outbound-only bridge to the opentunnel.xyz relay — no published  │
 │ ports, works behind CGNAT. Public URLs (both under the same      │
-│ tunnel id, which persists in the `tunnel-state` volume across    │
-│ restarts, compose down/up and image updates):                    │
+│ tunnel id, which persists in data/tunnel-state/ across restarts, │
+│ compose down/up and image updates):                              │
 │   https://web.<tunnel-id>.opentunnel.xyz   the temperature page  │
 │   https://ssh.<tunnel-id>.opentunnel.xyz   TLS-wrapped SSH       │
 └──────────────────────────────────────────────────────────────────┘
@@ -57,12 +57,12 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 ## Files
 
 ```
-compose.yml     the stack: monitor + caddy + tunnel, fixed volume names
+compose.yml     the stack: monitor + caddy + tunnel
 setup.sh        interactive setup (Docker, USB, .env questions, calibration)
 monitor/        the sensor/render/push container (Dockerfile, crontab, scripts)
 caddy/Caddyfile :80 → /srv/webroot (a TLS site block is commented in)
 .env.example    template for the gitignored .env
-data/           temperature_log lives here (created on first run, gitignored)
+data/           all state (gitignored): temperature_log, webroot/, tunnel-state/
 ```
 
 ## Setup on a fresh Raspberry Pi OS
@@ -246,16 +246,25 @@ just a free port on the *client* machine — if it already runs an sshd on
   `TUNNEL_URL` in `.env`, which `setup.sh` writes after the first start.
   If the tunnel identity was ever deleted (new URL), re-run `./setup.sh`
   or update `TUNNEL_URL` manually, then `sudo docker compose up -d`.
+- **Tunnel crash-loops on first start (bind-mounted state)**: the tunnel
+  image runs as its own non-root user (`ot`) and needs write access to
+  `data/tunnel-state/`. `setup.sh` chowns the directory automatically
+  (uid resolved from the image's `/etc/passwd`); by hand:
+  `docker create --name t ghcr.io/martin-pfister/portable-opentunnel:latest`,
+  `docker cp t:/etc/passwd - | tar -xO | grep ^ot`, chown the directory with
+  that `uid:gid`, `docker rm t`.
 
 ## Data & backups
 
+Everything stateful lives under `data/` as plain, gitignored files — no
+Docker named volumes, so even `docker compose down -v` cannot lose state:
+
 - `data/temperature_log` — one reading every 15 minutes, format
-  `YYYY-MM-DD HH:MM <temp>`. It is user data (gitignored): back it up before
-  reinstalling the OS.
-- The rendered page lives in the named volume `temperature-monitor-webroot`
-  and is regenerated hourly; nothing to back up there.
-- The tunnel identity lives in `temperature-monitor-tunnel-state` — keep it
-  (or copy it) to keep the same public URLs.
+  `YYYY-MM-DD HH:MM <temp>`. Back it up before reinstalling the OS.
+- `data/webroot/` — the rendered page, regenerated hourly; nothing to
+  back up.
+- `data/tunnel-state/` — the tunnel identity. **Keep it** (or copy it) and
+  the public URLs stay the same; deleting it mints a new URL on next start.
 
 ## Maintenance
 
@@ -267,8 +276,8 @@ just a free port on the *client* machine — if it already runs an sshd on
   sudo docker compose pull            # update caddy + tunnel images
   sudo docker compose up -d --build   # apply them + rebuild the monitor image
   ```
-  The tunnel URL survives image updates — the identity lives in the
-  `temperature-monitor-tunnel-state` volume.
+  The tunnel URL survives image updates — the identity lives in
+  `data/tunnel-state/`.
 - Sensor readings land in `data/temperature_log` (chart = rolling 7-day
   window). Back that file up before OS changes.
 - Recalibrate anytime with `./setup.sh` — it offers to keep or redo the

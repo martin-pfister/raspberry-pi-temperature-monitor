@@ -18,10 +18,12 @@ services:
       # sensor still lands inside the container
       - /dev/bus/usb:/dev/bus/usb
       # the repo's data dir: temperature_log lives here and is the cwd of
-      # every cron job (scripts use relative paths)
+      # every cron job (scripts use relative paths). Note: data/webroot and
+      # data/tunnel-state are visible inside as well — harmless, the jobs
+      # only touch temperature_log.
       - ./data:/data
       # rendered website, shared with the caddy service
-      - webroot:/srv/webroot
+      - ./data/webroot:/srv/webroot
     # gitignored credentials + settings: PUSHOVER_TOKEN/PUSHOVER_USER,
     # optional NOTIFY_URL, and SITE_TITLE for the rendered page
     env_file:
@@ -40,7 +42,7 @@ services:
       - "80:80"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - webroot:/srv/webroot:ro
+      - ./data/webroot:/srv/webroot:ro
     logging:
       driver: json-file
       options:
@@ -63,16 +65,15 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
-      - tunnel-state:/state
+      # tunnel identity: plain files under data/tunnel-state (gitignored).
+      # Keeping this directory keeps the public URLs — it survives restarts,
+      # compose down/up, image updates, and even `compose down -v`.
+      - ./data/tunnel-state:/state
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
 
-# fixed volume names (independent of the checkout directory name)
-volumes:
-  webroot:
-    name: temperature-monitor-webroot
-  tunnel-state:
-    name: temperature-monitor-tunnel-state
+# All state lives in data/ as plain files (gitignored) — no Docker named
+# volumes, so nothing stateful can be lost to `compose down -v`.
