@@ -51,12 +51,18 @@ services:
   tunnel:
     image: ghcr.io/martin-pfister/portable-opentunnel:latest
     restart: unless-stopped
-    # Exposes the site at a public HTTPS URL via OpenTunnel (relay:
+    # Exposes services at public HTTPS URLs via OpenTunnel (relay:
     # opentunnel.xyz). TLS terminates in this container; traffic is forwarded
-    # to caddy over the compose network. No published ports — outbound only,
-    # works behind CGNAT. The tunnel identity lives in /state, so the URL
-    # survives restarts, compose down/up and image updates.
-    command: up web=caddy:80 --dir /state
+    # to the targets. No published ports — outbound only, works behind CGNAT.
+    # The tunnel identity lives in /state, so the URLs survive restarts,
+    # compose down/up and image updates.
+    # Routes:
+    #   web -> caddy:80        the temperature page
+    #   ssh -> host.docker.internal:22   the Pi's own sshd (TLS-wrapped SSH;
+    #   see the SSH section in docker/README.md for the client-side setup)
+    command: up web=caddy:80 ssh=host.docker.internal:22 --dir /state
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - tunnel-state:/state
     logging:

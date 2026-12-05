@@ -38,14 +38,15 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 │ container in front of it — see docker/caddy/Caddyfile)          │
 └─────────────────────────────────────────────────────────────────┘
                      ▲
-                     │ route web → caddy:80 (TLS ends in the tunnel,
-                     │ the relay only sees the TLS SNI, never plaintext)
+                     │ routes: web → caddy:80 · ssh → host:22
+                     │ (TLS ends in the tunnel; the relay only sees the SNI)
 ┌─ container "tunnel" (ghcr.io/martin-pfister/portable-opentunnel) ┐
 │ outbound-only bridge to the opentunnel.xyz relay — no published  │
-│ ports, works behind CGNAT. Public URL (route name "web"):        │
-│   https://web.<tunnel-id>.opentunnel.xyz                         │
-│ The tunnel identity persists in the `tunnel-state` volume, so    │
-│ the URL survives restarts, compose down/up and image updates.    │
+│ ports, works behind CGNAT. Public URLs (both under the same      │
+│ tunnel id, which persists in the `tunnel-state` volume across    │
+│ restarts, compose down/up and image updates):                    │
+│   https://web.<tunnel-id>.opentunnel.xyz   the temperature page  │
+│   https://ssh.<tunnel-id>.opentunnel.xyz   TLS-wrapped SSH       │
 └──────────────────────────────────────────────────────────────────┘
 ```
 
@@ -127,6 +128,81 @@ curl -fsS https://web.<tunnel-id>.opentunnel.xyz/ | head -30
 Scheduled jobs are visible in the logs: `sudo docker compose logs monitor`
 shows every run; the log file grows every 15 min, the page refreshes hourly.
 
+## SSH through the tunnel
+
+The compose file registers a second route, `ssh`, which points at the Pi's
+own sshd — the tunnel container reaches it via `host.docker.internal:22`
+(the sshd must listen on port 22 — the default; adjust the route target in
+`compose.yml` if you moved it).
+
+OpenTunnel routes are TLS-only from the visitor side, so the SSH stream is
+**wrapped in TLS by a small proxy on the client machine**. The tunnel client
+terminates TLS and pipes the decrypted bytes to sshd — the relay only ever
+sees the SNI, never the SSH protocol.
+
+Get the SSH route URL:
+
+    sudo docker compose exec tunnel portable-opentunnel url --dir /state ssh
+    # https://ssh.<tunnel-id>.opentunnel.xyz
+
+### Client setup (macOS / Linux — no extra software)
+
+Add this to `~/.ssh/config` on the machine you want to connect from:
+
+    Host temperature-monitor
+        HostName ssh.<tunnel-id>.opentunnel.xyz
+        Port 443
+        User martin
+        ProxyCommand openssl s_client -quiet -connect %h:%p -servername %h
+
+Then simply: `ssh temperature-monitor`
+
+How it works:
+
+- ssh opens no TCP connection itself; `ProxyCommand` spawns
+  `openssl s_client`, which establishes the TLS session to
+  `ssh.<tunnel-id>.opentunnel.xyz:443` (SNI via `-servername`, certificate
+  verified against the system trust store) and wires its stdin/stdout to
+  ssh as the transport.
+- The Pi's SSH host key is checked as usual — first use adds
+  `[ssh.<tunnel-id>.opentunnel.xyz]:443` to `known_hosts`.
+- `openssl` is preinstalled on macOS (the LibreSSL variant behaves the
+  same) and on virtually every Linux.
+
+This exact snippet was tested working end-to-end on 2026-12-05.
+
+### Client setup (alternative: stunnel)
+
+If you prefer a persistent local listening port instead of a ProxyCommand
+(`brew install stunnel` / `apt install stunnel`):
+
+    # ~/.stunnel/temperature-monitor-ssh.conf   then run: stunnel ~/.stunnel/temperature-monitor-ssh.conf
+    client = yes
+    accept  = 127.0.0.1:22
+    connect = ssh.<tunnel-id>.opentunnel.xyz:443
+    sni     = ssh.<tunnel-id>.opentunnel.xyz
+    verifyChain = yes
+    CAfile  = /etc/ssl/cert.pem      ; macOS. Debian: /etc/ssl/certs/ca-certificates.crt
+
+Then `ssh -p 22 martin@127.0.0.1` (add `HostKeyAlias temperature-monitor` to your
+ssh config to keep `known_hosts` clean). The local `accept` port is just a
+free port on the *client* machine — if it already runs an sshd on 22, pick
+another one (e.g. 22022) and use it in the `ssh -p` as well.
+
+### Security notes
+
+- The route name `ssh` is *guessable*: route names don't appear in
+  certificate transparency logs, but an obvious name is an obvious guess.
+  Effectively the Pi's sshd is internet-exposed behind TLS — the same
+  posture as the old direct-exposure setup. Keep authentication key-only.
+- For an unguessable URL instead, register the SSH route *without* a name:
+  change the compose command to `up web=caddy:80 127.0.0.1:22 --dir /state`
+  — a random route name is assigned; read it from `docker compose logs
+  tunnel` and put that hostname into the client config.
+- sshd sees the tunnel container's loopback address as the client, not the
+  visitor's IP. portable-opentunnel can prepend a PROXY protocol header
+  carrying the real address if you ever need it (see its project docs).
+
 ## Differences from the old bare-metal setup
 
 | Old | Docker |
@@ -180,12 +256,8 @@ a changed device number after reboot/replug is fine.
 - **Finding the public URL**: `sudo docker compose exec tunnel
   portable-opentunnel url --dir /state web` (or read it from
   `docker compose logs tunnel`). Note: `url` **without a route name** prints
-  an unrelated random-name URL — always pass the route name (`web`).
+  an unrelated random-name URL — always pass the route name (`web`, `ssh`).
 - **Page unreachable through the tunnel after caddy was recreated**:
   the tunnel forwards to `caddy:80` by compose DNS; restart the tunnel once
   (`sudo docker compose restart tunnel`) if the public URL stops responding
   after caddy was rebuilt/recreated.
-- **SSH is not covered by the tunnel**: OpenTunnel routes speak TLS from the
-  visitor side, so raw SSH cannot ride them. Remote administration needs its
-  own mechanism (e.g. Tailscale, or a reverse SSH tunnel to a host you
-  control) — decide separately.
