@@ -34,16 +34,26 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
                      │ volume `webroot` (mounted read-only here)
                      ▼
 ┌─ container "caddy" (official caddy:2-alpine) ───────────────────┐
-│ serves /srv/webroot on :80 (plain HTTP; TLS later at the        │
-│ tunnel edge — see docker/caddy/Caddyfile)                       │
+│ serves /srv/webroot on :80 (TLS is terminated by the tunnel     │
+│ container in front of it — see docker/caddy/Caddyfile)          │
 └─────────────────────────────────────────────────────────────────┘
+                     ▲
+                     │ route web → caddy:80 (TLS ends in the tunnel,
+                     │ the relay only sees the TLS SNI, never plaintext)
+┌─ container "tunnel" (ghcr.io/martin-pfister/portable-opentunnel) ┐
+│ outbound-only bridge to the opentunnel.xyz relay — no published  │
+│ ports, works behind CGNAT. Public URL (route name "web"):        │
+│   https://web.<tunnel-id>.opentunnel.xyz                         │
+│ The tunnel identity persists in the `tunnel-state` volume, so    │
+│ the URL survives restarts, compose down/up and image updates.    │
+└──────────────────────────────────────────────────────────────────┘
 ```
 
 ## Files
 
 ```
 docker/
-├── compose.yml            2 services (monitor, caddy) + shared `webroot` volume
+├── compose.yml            3 services (monitor, caddy, tunnel) + shared volumes
 ├── README.md              this file
 ├── .env.example           template for the gitignored .env (Pushover credentials)
 ├── caddy/Caddyfile        :80 → /srv/webroot  (site block for TLS commented in)
@@ -108,6 +118,10 @@ sudo docker compose exec caddy ls -l /srv/webroot
 sudo docker compose run --rm monitor /app/send_status.sh
 # the page (from the Pi or from the LAN):
 curl -fsS http://<pi-ip>/ | head -30
+# the public URL of the site (the tunnel route "web"):
+sudo docker compose exec tunnel portable-opentunnel url --dir /state web
+# the page through the public internet (full path via the relay):
+curl -fsS https://web.<tunnel-id>.opentunnel.xyz/ | head -30
 ```
 
 Scheduled jobs are visible in the logs: `sudo docker compose logs monitor`
@@ -124,7 +138,7 @@ shows every run; the log file grows every 15 min, the page refreshes hourly.
 | svg in `$HOME` (deleted after) | svg in `/tmp` (data dir stays pristine) |
 | Pushover daily status | reintroduced (daily status only); credentials via gitignored `docker/.env` — never hardcoded |
 | ddclient on host | **dropped** (part of the old direct-exposure architecture) |
-| caddy 2.6.2 on host, ports 80/443, TLS | official caddy image, :80 plain HTTP, TLS deferred to the tunnel edge |
+| caddy 2.6.2 on host, ports 80/443, TLS | official caddy image on :80 behind a portable-opentunnel tunnel (public HTTPS, random tunnel URL) |
 | TZ/locale as host state | pinned in image: `TZ=Europe/Vienna`, generated `de_DE.UTF-8` |
 
 ## Fresh-install (reflash) checklist
@@ -163,3 +177,15 @@ a changed device number after reboot/replug is fine.
   `{"user":"invalid"}` → wrong user key, or a *group* key whose members have
   no active devices — check your pushover.net dashboard (the personal
   "User Key" is on the main page).
+- **Finding the public URL**: `sudo docker compose exec tunnel
+  portable-opentunnel url --dir /state web` (or read it from
+  `docker compose logs tunnel`). Note: `url` **without a route name** prints
+  an unrelated random-name URL — always pass the route name (`web`).
+- **Page unreachable through the tunnel after caddy was recreated**:
+  the tunnel forwards to `caddy:80` by compose DNS; restart the tunnel once
+  (`sudo docker compose restart tunnel`) if the public URL stops responding
+  after caddy was rebuilt/recreated.
+- **SSH is not covered by the tunnel**: OpenTunnel routes speak TLS from the
+  visitor side, so raw SSH cannot ride them. Remote administration needs its
+  own mechanism (e.g. Tailscale, or a reverse SSH tunnel to a host you
+  control) — decide separately.

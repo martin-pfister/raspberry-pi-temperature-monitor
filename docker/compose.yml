@@ -48,5 +48,23 @@ services:
         max-size: "10m"
         max-file: "3"
 
+  tunnel:
+    image: ghcr.io/martin-pfister/portable-opentunnel:latest
+    restart: unless-stopped
+    # Exposes the site at a public HTTPS URL via OpenTunnel (relay:
+    # opentunnel.xyz). TLS terminates in this container; traffic is forwarded
+    # to caddy over the compose network. No published ports — outbound only,
+    # works behind CGNAT. The tunnel identity lives in /state, so the URL
+    # survives restarts, compose down/up and image updates.
+    command: up web=caddy:80 --dir /state
+    volumes:
+      - tunnel-state:/state
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
 volumes:
   webroot:
+  tunnel-state:

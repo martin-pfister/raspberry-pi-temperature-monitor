@@ -5,7 +5,8 @@ a TEMPer USB temperature sensor into a self-hosted monitoring appliance:
 
 - logs the temperature every 15 minutes to a plain-text file
 - renders a rolling 7-day SVG chart with gnuplot, hourly
-- serves it via Caddy on port 80
+- serves it publicly via an [OpenTunnel](https://opentunnel.xyz) tunnel
+  (plus on the LAN via Caddy on port 80)
 - sends a daily status push (current temperature) via Pushover
 
 The sensor is the [PCsensor TEMPer with gold USB probe](https://pcsensor.com/product/pcsensor-temperature-logger-temper-with-gold-usb-probe/)
