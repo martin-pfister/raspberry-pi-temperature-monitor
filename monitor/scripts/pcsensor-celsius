@@ -1,2 +1,6 @@
 #!/bin/bash
-/usr/local/bin/pcsensor -a 1:-0.8|cut -f 4|cut -d " " -f 1
+# Reads the sensor and prints the calibrated temperature.
+# SENSOR_OFFSET (degC, from the gitignored .env) is added to the raw
+# reading; ./setup.sh determines it against a reference thermometer.
+# Default: 0 (no calibration).
+/usr/local/bin/pcsensor -a "1:${SENSOR_OFFSET:-0}"|cut -f 4|cut -d " " -f 1

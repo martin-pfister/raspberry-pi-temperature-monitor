@@ -30,8 +30,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         gnuplot-nox locales tzdata libusb-1.0-0 bash curl ca-certificates \
  && rm -rf /var/lib/apt/lists/* \
- # de_DE.UTF-8 for the German weekday axis labels in gnuplot
- && sed -i 's/^# *de_DE.UTF-8 UTF-8/de_DE.UTF-8 UTF-8/' /etc/locale.gen \
+ # de_DE + en_US locales — the weekday axis labels in gnuplot follow WEBSITE_LANG
+ && sed -i 's/^# *de_DE.UTF-8 UTF-8/de_DE.UTF-8 UTF-8/; s/^# *en_US.UTF-8 UTF-8/en_US.UTF-8 UTF-8/' /etc/locale.gen \
  && locale-gen \
  # container user = uid 1000 to match the host user, so the bind-mounted
  # ../data directory (owner 1000) stays writable

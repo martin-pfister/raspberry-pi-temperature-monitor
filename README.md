@@ -58,6 +58,7 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 
 ```
 compose.yml     the stack: monitor + caddy + tunnel, fixed volume names
+setup.sh        interactive setup (Docker, USB, .env questions, calibration)
 monitor/        the sensor/render/push container (Dockerfile, crontab, scripts)
 caddy/Caddyfile :80 → /srv/webroot (a TLS site block is commented in)
 .env.example    template for the gitignored .env
@@ -67,38 +68,49 @@ data/           temperature_log lives here (created on first run, gitignored)
 ## Setup on a fresh Raspberry Pi OS
 
 1. Flash Raspberry Pi OS (64-bit Lite), boot, get network + SSH.
-2. Install Docker + compose plugin:
+2. Get this repo onto the Pi (git clone, rsync or scp), plug in the TEMPer
+   sensor, then `cd` into the repo and run:
+
    ```bash
-   curl -fsSL https://get.docker.com | sudo sh
+   ./setup.sh
    ```
-3. USB device access — fixed-GID group + udev rule:
-   ```bash
-   sudo groupadd -g 3000 temper
-   echo 'SUBSYSTEMS=="usb", ACTION=="add", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"' \
-     | sudo tee /etc/udev/rules.d/99-tempsensor.rules
-   sudo udevadm control --reload
-   sudo udevadm trigger --action=add --attr-match=idVendor=0c45 --attr-match=idProduct=7401
-   ls -l /dev/bus/usb/*/   # TEMPer node must show: crw-rw---- root temper
-   ```
-   The GID 3000 must match `TEMPER_GID` in `compose.yml` (default 3000).
-   Why a group and not setuid/666: no root binary anywhere, and the
-   container runs as a normal user.
-4. Put this repo on the Pi (git clone, rsync or scp), then `cd` into it.
-5. `cp .env.example .env` and fill in:
-   - `PUSHOVER_TOKEN` / `PUSHOVER_USER` (from pushover.net) — daily push
-   - `SITE_TITLE` — the name shown on the website (e.g. the location)
-   - `NOTIFY_URL` (optional) — a URL attached to the daily push
-6. Start the stack:
-   ```bash
-   sudo docker compose up -d --build
-   ```
-7. Verify (next section). Reboot-safe by design: Docker starts on boot,
+
+   The script is interactive and idempotent (safe to re-run — existing
+   values are offered as defaults). It:
+
+   - installs Docker if it is missing
+   - sets up USB access for the sensor (fixed-GID group `temper` + udev
+     rule — no root binary anywhere, the container runs as a normal user)
+   - asks for the website title, the website language (`de`/`en` — also
+     selects the weekday labels in the chart) and the time zone
+   - asks whether to use Pushover and, if yes, for the token + user key
+   - calibrates the sensor: reads the raw value, asks what a reference
+     thermometer shows, and writes the offset to `.env`
+   - builds and starts the stack, then prints the public web + SSH URLs
+     and the SSH client config snippet
+
+3. Verify (next section). Reboot-safe by design: Docker starts on boot,
    every service has `restart: unless-stopped`, and the udev rule
    re-applies when the sensor enumerates.
 
 Make sure `data/temperature_log` contains the latest history **before**
 starting (copy it from the old SD) — the container appends to it. Without
 `.env` everything except the daily push still works.
+
+If you prefer doing the steps by hand, this is what the script automates:
+
+```bash
+curl -fsSL https://get.docker.com | sudo sh
+
+sudo groupadd -g 3000 temper
+echo 'SUBSYSTEMS=="usb", ACTION=="add", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"' \
+  | sudo tee /etc/udev/rules.d/99-tempsensor.rules
+sudo udevadm control --reload
+sudo udevadm trigger --action=add --attr-match=idVendor=0c45 --attr-match=idProduct=7401
+
+cp .env.example .env   # then edit: SITE_TITLE, WEBSITE_LANG, TZ, SENSOR_OFFSET, PUSHOVER_*
+sudo docker compose up -d --build
+```
 
 ## Verify
 
@@ -230,6 +242,10 @@ just a free port on the *client* machine — if it already runs an sshd on
   the tunnel forwards to `caddy:80` by compose DNS; restart the tunnel once
   (`sudo docker compose restart tunnel`) if the public URL stops responding
   after caddy was rebuilt/recreated.
+- **The link in the daily push is missing or old**: it comes from
+  `TUNNEL_URL` in `.env`, which `setup.sh` writes after the first start.
+  If the tunnel identity was ever deleted (new URL), re-run `./setup.sh`
+  or update `TUNNEL_URL` manually, then `sudo docker compose up -d`.
 
 ## Data & backups
 

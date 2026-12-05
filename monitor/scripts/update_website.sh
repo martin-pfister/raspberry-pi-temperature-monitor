@@ -1,19 +1,32 @@
 #!/bin/bash
-# Docker variant of the old ~/update_website.sh:
-#   - gnuplot.txt lives at /app/gnuplot.txt, log and cwd are /data
-#   - the svg goes to /tmp so the bind-mounted data dir stays pristine
-#   - index.html is written into the shared `webroot` volume, served by caddy
-gnuplot /app/gnuplot.txt
-
-# SITE_TITLE comes from the environment (.env); shown as <title> and <h1>
+# Renders the 7-day plot and writes /srv/webroot/index.html.
+# cwd is /data (the bind-mounted data dir). WEBSITE_LANG (de|en) selects the
+# page text and the gnuplot locale (weekday axis labels); SITE_TITLE is the
+# site title. Both come from the gitignored .env.
 SITE_TITLE="${SITE_TITLE:-Temperatur}"
+WEBSITE_LANG="${WEBSITE_LANG:-de}"
+
+if [ "$WEBSITE_LANG" = "en" ]; then
+    INTRO="The current temperature is "
+    TIME_NOTE=""
+    GNUPLOT_LOCALE="en_US.UTF-8"
+else
+    INTRO="Die aktuelle Temperatur betr&auml;gt "
+    TIME_NOTE=" Uhr"
+    GNUPLOT_LOCALE="de_DE.UTF-8"
+fi
+
+# patch the locale into a runtime copy of the gnuplot script (the image
+# generates both de_DE.UTF-8 and en_US.UTF-8)
+sed "s/^set locale .*/set locale \"${GNUPLOT_LOCALE}\"/" /app/gnuplot.txt > /tmp/gnuplot-run.txt
+gnuplot /tmp/gnuplot-run.txt
 
 # FILENAME=website.html
 FILENAME=/srv/webroot/index.html
 
 cat >$FILENAME <<EOL
 <!DOCTYPE html>
-<html lang="en">
+<html lang="${WEBSITE_LANG}">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -39,9 +52,9 @@ cat >$FILENAME <<EOL
 </head>
 <body>
     <h1>${SITE_TITLE}</h1>
-    <p>Die aktuelle Temperatur betr&auml;gt
+    <p>${INTRO}
 EOL
-echo "$(/usr/local/bin/pcsensor-celsius)°C ($(date +%H:%M) Uhr).</p>">>$FILENAME
+echo "$(/usr/local/bin/pcsensor-celsius)°C ($(date +%H:%M)${TIME_NOTE}).</p>">>$FILENAME
 sed -n '2p;4,$p' /tmp/temperature.svg>>$FILENAME
 cat >>$FILENAME <<EOL
 </body>

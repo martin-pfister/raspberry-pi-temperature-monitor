@@ -1,0 +1,199 @@
+#!/usr/bin/env bash
+#
+# Interactive setup for the temperature monitor.
+#
+# Run this on the Pi (or any Debian-ish Linux box) from inside the repo:
+#     ./setup.sh
+#
+# It is idempotent — safe to re-run; existing values are offered as defaults.
+# The script itself speaks English; it asks which language the WEBSITE and
+# the daily push should use (de/en — this also selects the weekday labels
+# in the chart).
+#
+# What it does:
+#   1. installs Docker if it is missing
+#   2. sets up USB access for the TEMPer sensor (fixed-GID group + udev rule)
+#   3. writes .env from your answers (title, language, time zone, Pushover)
+#   4. builds and starts the compose stack
+#   5. calibrates the sensor against a reference thermometer
+#   6. prints the public web/SSH URLs and the SSH client config snippet
+
+set -euo pipefail
+
+cd "$(dirname "$0")"
+
+warn() { echo "WARNING: $*" >&2; }
+
+# tolerant .env reader: KEY=VALUE lines (values may contain spaces)
+read_env() {
+    [ -f .env ] || return 0
+    while IFS='=' read -r k v; do
+        case "$k" in ''|\#*|[[:space:]]*) continue ;; esac
+        export "$k=$v" 2>/dev/null || true
+    done < .env
+}
+
+ask() { # ask "prompt" [default] — answer lands in $ANSWER
+    local p="$1" d="${2:-}" r=""
+    read -r -p "$p${d:+ [$d]}: " r
+    ANSWER="${r:-$d}"
+}
+
+ask_yn() { # ask_yn "prompt" — empty counts as yes; returns 0 on yes
+    local p="$1" r=""
+    read -r -p "$p [Y/n]: " r
+    [[ -z "$r" || "$r" =~ ^[Yy] ]]
+}
+
+# --- 1. Docker ------------------------------------------------------------
+if ! command -v docker >/dev/null 2>&1; then
+    echo "## Docker is not installed — installing via get.docker.com"
+    curl -fsSL https://get.docker.com | sudo sh
+fi
+if ! sudo docker compose version >/dev/null 2>&1; then
+    echo "ERROR: the Docker compose plugin is missing." >&2
+    exit 1
+fi
+echo "## Docker: $(sudo docker --version)"
+
+# --- 2. USB access for the TEMPer sensor -----------------------------------
+GID="${TEMPER_GID:-3000}"
+if ! getent group temper >/dev/null; then
+    sudo groupadd -g "$GID" temper
+    echo "## created group temper (GID $GID)"
+fi
+RULE=/etc/udev/rules.d/99-tempsensor.rules
+if [ ! -f "$RULE" ]; then
+    echo 'SUBSYSTEMS=="usb", ACTION=="add", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"' \
+      | sudo tee "$RULE" >/dev/null
+    sudo udevadm control --reload
+    echo "## installed $RULE"
+fi
+if lsusb 2>/dev/null | grep -qi '0c45:7401'; then
+    sudo udevadm trigger --action=add --attr-match=idVendor=0c45 --attr-match=idProduct=7401 2>/dev/null || true
+    BUSDEV=$(lsusb | awk '/0c45:7401/{print $2"/"substr($4,1,3)}' | head -1 | tr -d ':')
+    echo "## TEMPer sensor present; device node:"
+    ls -l "/dev/bus/usb/$BUSDEV" 2>/dev/null || true
+else
+    warn "TEMPer sensor (0c45:7401) not found on USB — plug it in, then re-run ./setup.sh."
+fi
+
+# --- 3. .env ----------------------------------------------------------------
+read_env
+SITE_TITLE="${SITE_TITLE:-Temperatur}"
+WEBSITE_LANG="${WEBSITE_LANG:-de}"
+TZ="${TZ:-Europe/Vienna}"
+PUSHOVER_TOKEN="${PUSHOVER_TOKEN:-}"
+PUSHOVER_USER="${PUSHOVER_USER:-}"
+SENSOR_OFFSET="${SENSOR_OFFSET:-}"
+TUNNEL_URL="${TUNNEL_URL:-}"
+
+echo
+echo "## Questions (press enter to accept the default)"
+ask "Title shown on the website (e.g. the location's name)" "$SITE_TITLE"
+SITE_TITLE="$ANSWER"
+while :; do
+    ask "Language for the website and the daily push (de/en)" "$WEBSITE_LANG"
+    WEBSITE_LANG="$ANSWER"
+    [ "$WEBSITE_LANG" = "de" ] || [ "$WEBSITE_LANG" = "en" ] && break
+    echo "Please answer de or en."
+done
+ask "Time zone (log timestamps and the daily push time)" "$TZ"
+TZ="$ANSWER"
+
+echo
+if ask_yn "Use Pushover for the daily status push?"; then
+    ask "Pushover application token" "${PUSHOVER_TOKEN}"
+    PUSHOVER_TOKEN="$ANSWER"
+    ask "Pushover user key" "${PUSHOVER_USER}"
+    PUSHOVER_USER="$ANSWER"
+fi
+
+cat > .env <<EOF
+# written by setup.sh on $(date '+%Y-%m-%d %H:%M') — edit freely, re-run ./setup.sh anytime
+
+# website
+SITE_TITLE=$SITE_TITLE
+WEBSITE_LANG=$WEBSITE_LANG
+TZ=$TZ
+
+# sensor calibration: offset in degC added to the raw reading (displayed = raw + offset)
+SENSOR_OFFSET=${SENSOR_OFFSET:-0}
+
+# pushover (daily status push)
+PUSHOVER_TOKEN=$PUSHOVER_TOKEN
+PUSHOVER_USER=$PUSHOVER_USER
+
+# public web URL — the link in the daily push; setup.sh fills this in
+TUNNEL_URL=$TUNNEL_URL
+EOF
+echo "## wrote .env"
+
+# --- 4. build + start --------------------------------------------------------
+echo "## building and starting the stack (this can take a few minutes)"
+sudo docker compose up -d --build
+
+# --- 5. calibration ----------------------------------------------------------
+CALIBRATE=yes
+if [ -n "$SENSOR_OFFSET" ] && [ "$SENSOR_OFFSET" != "0" ]; then
+    if ask_yn "Existing calibration found (offset ${SENSOR_OFFSET}). Keep it?"; then
+        CALIBRATE=no
+    fi
+fi
+if [ "$CALIBRATE" = "yes" ]; then
+    echo "## Calibration: the sensor is read raw; you supply the true value."
+    RAW=$(sudo docker compose run --rm monitor /usr/local/bin/pcsensor 2>/dev/null \
+          | awk '/temperature/{v=$4} END{print v}')
+    if [ -z "$RAW" ]; then
+        warn "could not read the sensor — calibration skipped (offset stays ${SENSOR_OFFSET:-0})"
+    else
+        echo "The monitor's raw reading is: ${RAW}"
+        ask "What does your reference thermometer show (degC)?" ""
+        REF="$ANSWER"
+        if [ -n "$REF" ]; then
+            OFFSET=$(awk -v r="$REF" -v w="$RAW" 'BEGIN{printf "%.2f", r-w}')
+            sed -i "s/^SENSOR_OFFSET=.*/SENSOR_OFFSET=$OFFSET/" .env
+            sudo docker compose up -d >/dev/null   # recreate monitor with the new env
+            FINAL=$(sudo docker compose run --rm monitor /usr/local/bin/pcsensor-celsius)
+            echo "## offset $OFFSET applied — the monitor now reads: ${FINAL}"
+        else
+            echo "## no reference value given — calibration skipped"
+        fi
+    fi
+fi
+
+# --- 6. tunnel URLs -----------------------------------------------------------
+echo "## waiting for the tunnel URL"
+WEB_URL=""
+for _ in $(seq 1 30); do
+    WEB_URL=$(sudo docker compose exec tunnel portable-opentunnel url --dir /state web 2>/dev/null || true)
+    [ -n "$WEB_URL" ] && break
+    sleep 2
+done
+SSH_URL=$(sudo docker compose exec tunnel portable-opentunnel url --dir /state ssh 2>/dev/null || true)
+if [ -n "$WEB_URL" ] && [ "$WEB_URL" != "$TUNNEL_URL" ]; then
+    sed -i "s#^TUNNEL_URL=.*#TUNNEL_URL=$WEB_URL#" .env
+    sudo docker compose up -d >/dev/null   # monitor picks up the push link
+    echo "## wrote TUNNEL_URL=$WEB_URL"
+fi
+
+# --- 7. summary -----------------------------------------------------------------
+LAN_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+echo
+echo "================= SETUP COMPLETE ================="
+echo "Web (LAN):      http://${LAN_IP:-<pi-ip>}/"
+[ -n "$WEB_URL" ] && echo "Web (public):   $WEB_URL"
+if [ -n "$SSH_URL" ]; then
+    echo "SSH (public):   $SSH_URL"
+    echo
+    echo "Add this to ~/.ssh/config on your computer:"
+    echo
+    echo "Host my-monitor"
+    echo "    HostName ${SSH_URL#https://}"
+    echo "    Port 443"
+    echo "    User $(whoami)"
+    echo "    ProxyCommand openssl s_client -quiet -connect %h:%p -servername %h"
+fi
+echo "=================================================="
+echo "Logs:    sudo docker compose logs -f monitor"
+echo "Re-run:  ./setup.sh (idempotent)"
