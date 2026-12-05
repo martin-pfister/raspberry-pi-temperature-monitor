@@ -1,0 +1,52 @@
+name: temperature-monitor
+
+services:
+  monitor:
+    build: ./monitor
+    image: temperature-monitor-monitor
+    restart: unless-stopped
+    # USB TEMPer sensor: the host udev rule puts the device node into group
+    # `temper` (fixed GID, default 3000 — see docker/README.md); the container
+    # user gets that GID as a supplementary group.
+    group_add:
+      - "${TEMPER_GID:-3000}"
+    # allow opening USB device nodes inside the container (usbfs is
+    # char-major 189); combined with the /dev/bus/usb mount below this
+    # survives re-enumeration, because bus/device numbers can change.
+    device_cgroup_rules:
+      - "c 189:* rmw"
+    volumes:
+      # the whole USB device tree, so a replug/reboot that renumbers the
+      # sensor still lands inside the container
+      - /dev/bus/usb:/dev/bus/usb
+      # the repo's data dir: temperature_log lives here and is the cwd of
+      # every cron job (scripts use relative paths, as on the old box)
+      - ../data:/data
+      # rendered website, shared with the caddy service
+      - webroot:/srv/webroot
+    # gitignored credentials for the push notifications (optional)
+    env_file:
+      - path: .env
+        required: false
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - webroot:/srv/webroot:ro
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  webroot:

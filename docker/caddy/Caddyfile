@@ -1,0 +1,16 @@
+# temperature-monitor — docker variant of /etc/caddy/Caddyfile
+#
+# Plain HTTP on :80: with the planned CGNAT + tunnel setup the tunnel
+# becomes the public entry point (e.g. tunnel client -> http://caddy:80)
+# and TLS is terminated at the tunnel edge. If TLS on the Pi itself is
+# ever needed again, replace ":80" with the site name, e.g.:
+#
+#   temperature-monitor.example {
+#       root * /srv/webroot
+#       file_server
+#   }
+#
+:80 {
+	root * /srv/webroot
+	file_server
+}
