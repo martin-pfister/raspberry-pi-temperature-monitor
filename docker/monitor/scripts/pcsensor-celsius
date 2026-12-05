@@ -1,0 +1,2 @@
+#!/bin/bash
+/usr/local/bin/pcsensor -a 1:-0.8|cut -f 4|cut -d " " -f 1
