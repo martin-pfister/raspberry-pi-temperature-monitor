@@ -257,6 +257,23 @@ just a free port on the *client* machine — if it already runs an sshd on
 - The tunnel identity lives in `temperature-monitor-tunnel-state` — keep it
   (or copy it) to keep the same public URLs.
 
+## Maintenance
+
+- Logs: `sudo docker compose logs -f` (append `monitor`, `caddy` or `tunnel`
+  to scope it).
+- The stack has **no auto-updates by design**. On a visit (or whenever you
+  like):
+  ```bash
+  sudo docker compose pull            # update caddy + tunnel images
+  sudo docker compose up -d --build   # apply them + rebuild the monitor image
+  ```
+  The tunnel URL survives image updates — the identity lives in the
+  `temperature-monitor-tunnel-state` volume.
+- Sensor readings land in `data/temperature_log` (chart = rolling 7-day
+  window). Back that file up before OS changes.
+- Recalibrate anytime with `./setup.sh` — it offers to keep or redo the
+  calibration against a reference thermometer.
+
 ## License
 
 MIT — see [LICENSE](LICENSE), with one exception: `monitor/src/pcsensor.c`
