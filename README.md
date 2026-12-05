@@ -195,36 +195,12 @@ How it works:
 
 This exact snippet was tested working end-to-end on 2026-12-05.
 
-### Client setup (alternative: stunnel)
-
-If you prefer a persistent local listening port instead of a ProxyCommand
-(`brew install stunnel` / `apt install stunnel`):
-
-```
-# ~/.stunnel/my-monitor-ssh.conf   then run: stunnel ~/.stunnel/my-monitor-ssh.conf
-client = yes
-accept  = 127.0.0.1:22
-connect = ssh.<tunnel-id>.opentunnel.xyz:443
-sni     = ssh.<tunnel-id>.opentunnel.xyz
-verifyChain = yes
-CAfile  = /etc/ssl/cert.pem      ; macOS. Debian: /etc/ssl/certs/ca-certificates.crt
-```
-
-Then `ssh -p 22 <your-pi-user>@127.0.0.1` (add `HostKeyAlias my-monitor` to
-your ssh config to keep `known_hosts` clean). The local `accept` port is
-just a free port on the *client* machine — if it already runs an sshd on
-22, pick another one (e.g. 22022) and use it in the `ssh -p` as well.
-
 ### Security notes
 
 - The route name `ssh` is *guessable*: route names don't appear in
   certificate transparency logs, but an obvious name is an obvious guess.
   Effectively the Pi's sshd is internet-exposed behind TLS. Keep
   authentication key-only.
-- For an unguessable URL instead, register the SSH route *without* a name:
-  change the compose command to `up web=caddy:80 127.0.0.1:22 --dir /state`
-  — a random route name is assigned; read it from `docker compose logs
-  tunnel` and put that hostname into the client config.
 - sshd sees the tunnel container's loopback address as the client, not the
   visitor's IP. portable-opentunnel can prepend a PROXY protocol header
   carrying the real address if you ever need it (see its project docs).
@@ -286,8 +262,7 @@ Docker named volumes, so even `docker compose down -v` cannot lose state:
 
 - Logs: `sudo docker compose logs -f` (append `monitor`, `caddy` or `tunnel`
   to scope it).
-- The stack has **no auto-updates by design**. On a visit (or whenever you
-  like):
+- The stack has **no auto-updates by design**. To update:
   ```bash
   sudo docker compose pull            # update caddy + tunnel images
   sudo docker compose up -d --build   # apply them + rebuild the monitor image
