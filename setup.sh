@@ -39,10 +39,11 @@ ask() { # ask "prompt" [default] — answer lands in $ANSWER
     ANSWER="${r:-$d}"
 }
 
-ask_yn() { # ask_yn "prompt" — empty counts as yes; returns 0 on yes
-    local p="$1" r=""
-    read -r -p "$p [Y/n]: " r
-    [[ -z "$r" || "$r" =~ ^[Yy] ]]
+ask_yn() { # ask_yn "prompt" [y|n] — empty takes the default; returns 0 on yes
+    local p="$1" d="${2:-y}" r=""
+    read -r -p "$p [y/n, default $d]: " r
+    r="${r:-$d}"
+    [[ "$r" =~ ^[Yy] ]]
 }
 
 # --- 1. Docker ------------------------------------------------------------
@@ -102,11 +103,25 @@ ask "Time zone (log timestamps and the daily push time)" "$TZ"
 TZ="$ANSWER"
 
 echo
-if ask_yn "Use Pushover for the daily status push?"; then
-    ask "Pushover application token" "${PUSHOVER_TOKEN}"
-    PUSHOVER_TOKEN="$ANSWER"
-    ask "Pushover user key" "${PUSHOVER_USER}"
-    PUSHOVER_USER="$ANSWER"
+if ask_yn "Expose the Pi's SSH through the public tunnel? (TLS-wrapped; see README)" "n"; then
+    SSH_ROUTE="ssh=host.docker.internal:22"
+else
+    SSH_ROUTE=""
+fi
+
+echo
+if ask_yn "Use Pushover for the daily status push?" "y"; then
+    if [ -n "$PUSHOVER_TOKEN" ] && [ -n "$PUSHOVER_USER" ]; then
+        if ask_yn "Keep the existing Pushover credentials?" "y"; then
+            :   # keep silently — never echo secrets back
+        else
+            read -r -s -p "Pushover application token: " PUSHOVER_TOKEN; echo
+            read -r -s -p "Pushover user key: " PUSHOVER_USER; echo
+        fi
+    else
+        read -r -s -p "Pushover application token: " PUSHOVER_TOKEN; echo
+        read -r -s -p "Pushover user key: " PUSHOVER_USER; echo
+    fi
 fi
 
 cat > .env <<EOF
@@ -124,10 +139,15 @@ SENSOR_OFFSET=${SENSOR_OFFSET:-0}
 PUSHOVER_TOKEN=$PUSHOVER_TOKEN
 PUSHOVER_USER=$PUSHOVER_USER
 
+# tunnel routes: "ssh=host.docker.internal:22" exposes the Pi's sshd
+# through the public tunnel (TLS-wrapped SSH) — leave empty for web-only
+SSH_ROUTE=$SSH_ROUTE
+
 # public web URL — the link in the daily push; setup.sh fills this in
 TUNNEL_URL=$TUNNEL_URL
 EOF
-echo "## wrote .env"
+chmod 0600 .env
+echo "## wrote .env (mode 0600)"
 
 # --- 4. build + start --------------------------------------------------------
 mkdir -p data/webroot data/tunnel-state

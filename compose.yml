@@ -58,10 +58,11 @@ services:
     # The tunnel identity lives in /state, so the URLs survive restarts,
     # compose down/up and image updates.
     # Routes:
-    #   web -> caddy:80        the temperature page
-    #   ssh -> host.docker.internal:22   the Pi's own sshd (TLS-wrapped SSH;
-    #   see the SSH section in the README for the client-side setup)
-    command: up web=caddy:80 ssh=host.docker.internal:22 --dir /state
+    #   web -> caddy:80        the temperature page (always on)
+    #   ssh -> host.docker.internal:22   the Pi's own sshd, TLS-wrapped —
+    #   OPT-IN via SSH_ROUTE in .env (setup.sh asks); see the README's SSH
+    #   section for the client-side setup and the security notes
+    command: up web=caddy:80 ${SSH_ROUTE} --dir /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

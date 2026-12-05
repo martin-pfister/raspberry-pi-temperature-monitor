@@ -109,6 +109,20 @@ sudo udevadm control --reload
 sudo udevadm trigger --action=add --attr-match=idVendor=0c45 --attr-match=idProduct=7401
 
 cp .env.example .env   # then edit: SITE_TITLE, WEBSITE_LANG, TZ, SENSOR_OFFSET, PUSHOVER_*
+chmod 0600 .env
+
+# all state lives in data/ — create the bind-mount dirs as YOUR user
+# (letting Docker create them makes them root-owned, and the non-root
+# monitor/tunnel containers could not write to them)
+mkdir -p data/webroot data/tunnel-state
+# the tunnel image runs as its own non-root user ("ot") — hand it the dir:
+docker create --name ot-tmp ghcr.io/martin-pfister/portable-opentunnel:latest
+docker cp ot-tmp:/etc/passwd - | tar -xO | grep ^ot        # e.g. ot:x:100:101
+sudo docker rm ot-tmp
+sudo chown 100:101 data/tunnel-state                        # that uid:gid
+
+# optional: expose SSH through the tunnel (TLS-wrapped) — see README:
+#   echo 'SSH_ROUTE=ssh=host.docker.internal:22' >> .env
 sudo docker compose up -d --build
 ```
 
@@ -134,10 +148,12 @@ shows every run; the log file grows every 15 min, the page refreshes hourly.
 
 ## SSH through the tunnel
 
-The compose file registers a second route, `ssh`, which points at the Pi's
-own sshd — the tunnel container reaches it via `host.docker.internal:22`
-(the sshd must listen on port 22 — the default; adjust the route target in
-`compose.yml` if you moved it).
+SSH is **opt-in**: the compose route `ssh` exists only when `SSH_ROUTE` is
+set in `.env` (`./setup.sh` asks; the manual line is
+`SSH_ROUTE=ssh=host.docker.internal:22`; changing it takes effect on the
+next `docker compose up -d`). The tunnel container then reaches the Pi's
+own sshd via `host.docker.internal:22` (the sshd must listen on port 22 —
+the default; adjust the route target if you moved it).
 
 OpenTunnel routes are TLS-only from the visitor side, so the SSH stream is
 **wrapped in TLS by a small proxy on the client machine**. The tunnel client
