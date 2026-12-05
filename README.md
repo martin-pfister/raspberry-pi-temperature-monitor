@@ -256,3 +256,12 @@ just a free port on the *client* machine — if it already runs an sshd on
   and is regenerated hourly; nothing to back up there.
 - The tunnel identity lives in `temperature-monitor-tunnel-state` — keep it
   (or copy it) to keep the same public URLs.
+
+## License
+
+MIT — see [LICENSE](LICENSE), with one exception: `monitor/src/pcsensor.c`
+(and the binary built from it) comes from
+[shakemid/pcsensor-temper](https://github.com/shakemid/pcsensor-temper) —
+originally by Juan Carlos Perez, based on Temper.c by Robert Kavaler, with a
+libusb-1.0 port by K.Cima — and keeps its original BSD-style license (see the
+header inside the file).
