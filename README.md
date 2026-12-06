@@ -42,14 +42,14 @@ TEMPer USB sensor (0c45:7401, /dev/bus/usb/001/00X)
 │ container in front of it — see caddy/Caddyfile)                 │
 └─────────────────────────────────────────────────────────────────┘
                      ▲
-                     │ routes: web → caddy:80 · ssh → host:22
+                     │ routes: temperature → caddy:80 · ssh → host:22
                      │ (TLS ends in the tunnel; the relay only sees the SNI)
 ┌─ container "tunnel" (ghcr.io/martin-pfister/portable-opentunnel) ┐
 │ outbound-only bridge to the opentunnel.xyz relay — no published  │
 │ ports, works behind CGNAT. Public URLs (both under the same      │
 │ tunnel id, which persists in data/tunnel-state/ across restarts, │
 │ compose down/up and image updates):                              │
-│   https://web.<tunnel-id>.opentunnel.xyz   the temperature page  │
+│   https://temperature.<tunnel-id>.opentunnel.xyz   the temperature page  │
 │   https://ssh.<tunnel-id>.opentunnel.xyz   TLS-wrapped SSH       │
 └──────────────────────────────────────────────────────────────────┘
 ```
@@ -139,8 +139,8 @@ sudo docker compose run --rm monitor /app/send_status.sh       # manual push
 curl -fsS http://<pi-ip>/ | head -30               # page on the LAN
 
 # the public URLs (tunnel routes "web" and "ssh"):
-sudo docker compose exec tunnel portable-opentunnel url --dir /state web ssh
-curl -fsS https://web.<tunnel-id>.opentunnel.xyz/ | head -30    # via internet
+sudo docker compose exec tunnel portable-opentunnel url --dir /state temperature ssh
+curl -fsS https://temperature.<tunnel-id>.opentunnel.xyz/ | head -30    # via internet
 ```
 
 Scheduled jobs are visible in the logs: `sudo docker compose logs monitor`
@@ -227,7 +227,7 @@ This exact snippet was tested working end-to-end on 2026-12-05.
   no active devices — check your pushover.net dashboard (the personal
   "User Key" is on the main page).
 - **Finding the public URL**: `sudo docker compose exec tunnel
-  portable-opentunnel url --dir /state web` (or read it from
+  portable-opentunnel url --dir /state temperature` (or read it from
   `docker compose logs tunnel`). Note: `url` **without a route name** prints
   an unrelated random-name URL — always pass the route name (`web`, `ssh`).
 - **Page unreachable through the tunnel after caddy was recreated**:
