@@ -262,6 +262,9 @@ Docker named volumes, so even `docker compose down -v` cannot lose state:
 
 - Logs: `sudo docker compose logs -f` (append `monitor`, `caddy` or `tunnel`
   to scope it).
+- Code changes: `git pull` on the Pi, then the same
+  `sudo docker compose up -d --build`. `.env` and `data/` are gitignored —
+  git never touches configuration or state.
 - The stack has **no auto-updates by design**. To update:
   ```bash
   sudo docker compose pull            # update caddy + tunnel images
