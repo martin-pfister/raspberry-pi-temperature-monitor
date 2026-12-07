@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="{{.Lang}}">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'">
+    <meta name="theme-color" content="#eef1f6">
+    <title>{{.Title}}</title>
+    <link rel="stylesheet" href="/static/uplot.min.css?v={{.V}}">
+    <link rel="stylesheet" href="/static/style.css?v={{.V}}">
+</head>
+<body>
+    <main class="card">
+        <h1 class="title">{{.Title}}</h1>
+        <div class="now">
+            <span class="value">{{.Value}}</span>
+            <span class="stamp">{{.Stamp}}</span>
+        </div>
+        {{if .Note}}<p class="note">{{.Note}}</p>{{end}}
+        <div id="chart" class="chart"></div>
+    </main>
+    <script id="chart-data" type="application/json">{{.JSON}}</script>
+    <script src="/static/uplot.min.js?v={{.V}}"></script>
+    <script src="/static/app.js?v={{.V}}"></script>
+</body>
+</html>

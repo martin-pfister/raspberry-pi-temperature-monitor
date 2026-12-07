@@ -1,0 +1,72 @@
+/* "Nachtblau" card layout. The chart colours live in app.js (canvas). */
+:root {
+    --outer: #eef1f6;
+    --card: #ffffff;
+    --ink: #16203a;
+    --muted: #5d6780;
+    --warn: #b42318;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0;
+    padding: 24px 12px 32px;
+    background: var(--outer);
+    color: var(--ink);
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+.card {
+    max-width: 880px;
+    margin: 0 auto;
+    background: var(--card);
+    border-radius: 16px;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, .06), 0 8px 24px rgba(0, 0, 0, .05);
+    padding: 18px 18px 12px;
+}
+.title {
+    margin: 0;
+    font-size: 1em;
+    font-weight: 400;
+    color: var(--muted);
+}
+.now {
+    display: flex;
+    flex-wrap: nowrap;  /* the stamp moves below only at the breakpoint */
+    align-items: baseline;
+    gap: .2em .7em;
+    margin: .1em 0 .9em;
+}
+.value {
+    font-size: 2.9em;
+    font-weight: 650;
+    letter-spacing: -.02em;
+    line-height: 1.1;
+}
+.stamp { color: var(--muted); white-space: nowrap; }
+.note {
+    margin: -.4em 0 .9em;
+    color: var(--warn);
+    font-weight: 600;
+}
+.chart { position: relative; }
+.tip {
+    position: absolute;
+    z-index: 5;
+    display: none;
+    padding: 4px 8px;
+    border-radius: 6px;
+    background: var(--ink);
+    color: #fff;
+    font-size: 12px;
+    white-space: nowrap;
+    pointer-events: none;
+    transform: translate(-50%, -130%);
+}
+/* phones: one breakpoint for everything — smaller margins, smaller value,
+   the stamp on its own line (no width-dependent wrapping elsewhere) */
+@media (max-width: 520px) {
+    body { padding: 12px 8px 20px; }
+    .card { padding: 14px 12px 8px; border-radius: 14px; }
+    .now { flex-wrap: wrap; }
+    .value { font-size: 2.5em; }
+    .stamp { flex-basis: 100%; }
+}
