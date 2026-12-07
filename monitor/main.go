@@ -169,7 +169,7 @@ func cmdServe() error {
 	mux.Handle("GET /static/", site.Static())
 	server := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           securityHeaders(mux),
+		Handler:           securityHeaders(withGzip(mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
