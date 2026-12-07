@@ -5,14 +5,15 @@
 # Run this on the Pi (or any Debian-ish Linux box) from inside the repo:
 #     ./setup.sh
 #
-# It is idempotent — safe to re-run; existing values are offered as defaults.
+# It is idempotent — safe to re-run; existing values are offered as defaults
+# (including the SSH question, which defaults to the current .env state).
 # The script itself speaks English; it asks which language the WEBSITE and
 # the daily push should use (de/en — this also selects the weekday labels
 # in the chart).
 #
 # What it does:
 #   1. installs Docker if it is missing
-#   2. sets up USB access for the TEMPer sensor (fixed-GID group + udev rule)
+#   2. sets up hidraw access for the TEMPer sensor (fixed-GID group + udev rule)
 #   3. writes .env from your answers (title, language, time zone, Pushover)
 #   4. builds and starts the compose stack
 #   5. calibrates the sensor against a reference thermometer
@@ -57,26 +58,46 @@ if ! sudo docker compose version >/dev/null 2>&1; then
 fi
 echo "## Docker: $(sudo docker --version)"
 
-# --- 2. USB access for the TEMPer sensor -----------------------------------
+# --- 2. hidraw access for the TEMPer sensor ---------------------------------
 GID="${TEMPER_GID:-3000}"
 if ! getent group temper >/dev/null; then
     sudo groupadd -g "$GID" temper
     echo "## created group temper (GID $GID)"
 fi
 RULE=/etc/udev/rules.d/99-tempsensor.rules
-if [ ! -f "$RULE" ]; then
-    echo 'SUBSYSTEMS=="usb", ACTION=="add", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"' \
-      | sudo tee "$RULE" >/dev/null
+NEW_RULE='SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"'
+if [ ! -f "$RULE" ] || ! grep -qF 'SUBSYSTEM=="hidraw"' "$RULE"; then
+    # replaces the old usb-subsystem rule (if present) — the sensor is read
+    # through /dev/hidrawN now
+    echo "$NEW_RULE" | sudo tee "$RULE" >/dev/null
     sudo udevadm control --reload
-    echo "## installed $RULE"
+    sudo udevadm trigger --action=add --subsystem-match=hidraw 2>/dev/null || true
+    echo "## installed $RULE (hidraw rule)"
 fi
-if lsusb 2>/dev/null | grep -qi '0c45:7401'; then
-    sudo udevadm trigger --action=add --attr-match=idVendor=0c45 --attr-match=idProduct=7401 2>/dev/null || true
-    BUSDEV=$(lsusb | awk '/0c45:7401/{print $2"/"substr($4,1,3)}' | head -1 | tr -d ':')
-    echo "## TEMPer sensor present; device node:"
-    ls -l "/dev/bus/usb/$BUSDEV" 2>/dev/null || true
+HIDRAW_MAJOR=$(grep -E '\bhidraw$' /proc/devices | awk '{print $1}' | head -1)
+if [ -n "$HIDRAW_MAJOR" ]; then
+    echo "## hidraw major on this kernel: $HIDRAW_MAJOR"
+    if [ "$HIDRAW_MAJOR" != "242" ]; then
+        warn "hidraw major differs from the compose default (242) — HIDRAW_MAJOR=$HIDRAW_MAJOR goes into .env"
+    fi
 else
-    warn "TEMPer sensor (0c45:7401) not found on USB — plug it in, then re-run ./setup.sh."
+    warn "no hidraw major found in /proc/devices — the sensor needs its HID driver bound"
+fi
+if [ -d /sys/bus/usb/devices ]; then
+    SENSOR_FOUND=""
+    for D in /sys/bus/usb/devices/*/; do
+        V=$(cat "$D/idVendor" 2>/dev/null || true); P=$(cat "$D/idProduct" 2>/dev/null || true)
+        if [ "$V" = "0c45" ] && [ "$P" = "7401" ]; then
+            SENSOR_FOUND="${D%/}"
+            break
+        fi
+    done
+    if [ -n "$SENSOR_FOUND" ]; then
+        echo "## TEMPer sensor present at $SENSOR_FOUND ($(cat "$SENSOR_FOUND/product" 2>/dev/null)); hidraw nodes:"
+        ls -l /dev/hidraw* 2>/dev/null || warn "no /dev/hidraw* nodes — the sensor's HID driver may be detached (replug or udevadm trigger)"
+    else
+        warn "TEMPer sensor (0c45:7401) not found on USB — plug it in, then re-run ./setup.sh."
+    fi
 fi
 
 # --- 3. .env ----------------------------------------------------------------
@@ -88,6 +109,7 @@ PUSHOVER_TOKEN="${PUSHOVER_TOKEN:-}"
 PUSHOVER_USER="${PUSHOVER_USER:-}"
 SENSOR_OFFSET="${SENSOR_OFFSET:-}"
 TUNNEL_URL="${TUNNEL_URL:-}"
+SSH_ROUTE="${SSH_ROUTE:-}"
 
 echo
 echo "## Questions (press enter to accept the default)"
@@ -103,7 +125,12 @@ ask "Time zone (log timestamps and the daily push time)" "$TZ"
 TZ="$ANSWER"
 
 echo
-if ask_yn "Expose the Pi's SSH through the public tunnel? (TLS-wrapped; see README)" "n"; then
+# default = the current state: yes when SSH_ROUTE is already set in .env
+SSH_DEFAULT="n"
+if [ -n "$SSH_ROUTE" ]; then
+    SSH_DEFAULT="y"
+fi
+if ask_yn "Expose the Pi's SSH through the public tunnel? (TLS-wrapped; see README)" "$SSH_DEFAULT"; then
     SSH_ROUTE="ssh=host.docker.internal:22"
 else
     SSH_ROUTE=""
@@ -146,11 +173,16 @@ SSH_ROUTE=$SSH_ROUTE
 # public web URL — the link in the daily push; setup.sh fills this in
 TUNNEL_URL=$TUNNEL_URL
 EOF
+# the hidraw major for the device cgroup rule — only when it differs from
+# the compose default (242, Raspberry Pi OS)
+if [ -n "$HIDRAW_MAJOR" ] && [ "$HIDRAW_MAJOR" != "242" ]; then
+    printf '\n# hidraw device major on this kernel (compose default: 242)\nHIDRAW_MAJOR=%s\n' "$HIDRAW_MAJOR" >> .env
+fi
 chmod 0600 .env
 echo "## wrote .env (mode 0600)"
 
 # --- 4. build + start --------------------------------------------------------
-mkdir -p data/webroot data/tunnel-state
+mkdir -p data/tunnel-state
 # the tunnel image runs as its own non-root user ("ot") — resolve its uid:gid
 # from the image and hand it the state directory
 if ! sudo docker image inspect ghcr.io/martin-pfister/portable-opentunnel:latest >/dev/null 2>&1; then
@@ -177,8 +209,7 @@ if [ -n "$SENSOR_OFFSET" ] && [ "$SENSOR_OFFSET" != "0" ]; then
 fi
 if [ "$CALIBRATE" = "yes" ]; then
     echo "## Calibration: the sensor is read raw; you supply the true value."
-    RAW=$(sudo docker compose run --rm monitor /usr/local/bin/pcsensor 2>/dev/null \
-          | awk '/temperature/{v=$4} END{print v}')
+    RAW=$(sudo docker compose exec -T monitor /app/monitor read --raw 2>/dev/null || true)
     if [ -z "$RAW" ]; then
         warn "could not read the sensor — calibration skipped (offset stays ${SENSOR_OFFSET:-0})"
     else
@@ -189,7 +220,8 @@ if [ "$CALIBRATE" = "yes" ]; then
             OFFSET=$(awk -v r="$REF" -v w="$RAW" 'BEGIN{printf "%.2f", r-w}')
             sed -i "s/^SENSOR_OFFSET=.*/SENSOR_OFFSET=$OFFSET/" .env
             sudo docker compose up -d >/dev/null   # recreate monitor with the new env
-            FINAL=$(sudo docker compose run --rm monitor /usr/local/bin/pcsensor-celsius)
+            sleep 2
+            FINAL=$(sudo docker compose exec -T monitor /app/monitor read 2>/dev/null || true)
             echo "## offset $OFFSET applied — the monitor now reads: ${FINAL}"
         else
             echo "## no reference value given — calibration skipped"
@@ -201,7 +233,7 @@ fi
 echo "## waiting for the tunnel URL"
 WEB_URL=""
 for _ in $(seq 1 30); do
-    WEB_URL=$(sudo docker compose exec tunnel portable-opentunnel url --dir /state web 2>/dev/null || true)
+    WEB_URL=$(sudo docker compose exec tunnel portable-opentunnel url --dir /state temperature 2>/dev/null || true)
     [ -n "$WEB_URL" ] && break
     sleep 2
 done

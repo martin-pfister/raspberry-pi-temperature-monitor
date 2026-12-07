@@ -1,48 +1,47 @@
 services:
   monitor:
-    build: ./monitor
+    build:
+      context: ./monitor
+      # the host group `temper`'s GID is baked into the image (default 3000)
+      args:
+        TEMPER_GID: "${TEMPER_GID:-3000}"
     image: temperature-monitor
     restart: unless-stopped
-    # USB TEMPer sensor: the host udev rule puts the device node into group
-    # `temper` (fixed GID, default 3000 — see README); the container user gets
-    # that GID as a supplementary group.
+    # USB TEMPer sensor access, non-root:
+    #
+    # The sensor is read through the kernel hidraw interface (/dev/hidrawN).
+    # The HOST udev rule (99-tempsensor.rules, installed by setup.sh) gives
+    # every hidraw node of the sensor 0660 root:temper, so the container user
+    # (uid 1000) gets access via this supplementary group. The device nodes
+    # themselves are made reachable with a bind mount of the host's /dev —
+    # it is the live devtmpfs, so nodes that appear later (replug, reboot,
+    # sensor plugged in after container start) are visible inside the
+    # container without restarting it, exactly like the old /dev/bus/usb
+    # mount. Nothing is privileged: the device cgroup below is the real
+    # access gate — it allows ONLY the hidraw major on this kernel (242 on
+    # Raspberry Pi OS, where hidraw is built in; major 242:minorN), so all
+    # other /dev nodes stay inaccessible to the container. If a different
+    # host/kernel shows another major (`grep hidraw /proc/devices`), set
+    # HIDRAW_MAJOR in .env — nothing else needs to change.
     group_add:
       - "${TEMPER_GID:-3000}"
-    # allow opening USB device nodes inside the container (usbfs is
-    # char-major 189); combined with the /dev/bus/usb mount below this
-    # survives re-enumeration, because bus/device numbers can change.
     device_cgroup_rules:
-      - "c 189:* rmw"
+      - "c ${HIDRAW_MAJOR:-242}:* rmw"
     volumes:
-      # the whole USB device tree, so a replug/reboot that renumbers the
-      # sensor still lands inside the container
-      - /dev/bus/usb:/dev/bus/usb
-      # the repo's data dir: temperature_log lives here and is the cwd of
-      # every cron job (scripts use relative paths). Note: data/webroot and
-      # data/tunnel-state are visible inside as well — harmless, the jobs
-      # only touch temperature_log.
+      # live host devtmpfs: hidraw nodes appear/disappear dynamically
+      - /dev:/dev
+      # the repo's data dir: temperature_log lives here (the only thing the
+      # app writes to disk, one fsynced line per 15 minutes)
       - ./data:/data
-      # rendered website, shared with the caddy service
-      - ./data/webroot:/srv/webroot
-    # gitignored credentials + settings: PUSHOVER_TOKEN/PUSHOVER_USER,
-    # optional NOTIFY_URL, and SITE_TITLE for the rendered page
+    # gitignored credentials + settings: SITE_TITLE, WEBSITE_LANG, TZ,
+    # SENSOR_OFFSET, PUSHOVER_*, TUNNEL_URL (see .env.example)
     env_file:
       - path: .env
         required: false
-    logging:
-      driver: json-file
-      options:
-        max-size: "10m"
-        max-file: "3"
-
-  caddy:
-    image: caddy:2-alpine
-    restart: unless-stopped
     ports:
-      - "80:80"
-    volumes:
-      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
-      - ./data/webroot:/srv/webroot:ro
+      # the Go program serves the page itself on 8080 — published as :80
+      # like the old caddy was
+      - "80:8080"
     logging:
       driver: json-file
       options:
@@ -57,12 +56,15 @@ services:
     # to the targets. No published ports — outbound only, works behind CGNAT.
     # The tunnel identity lives in /state, so the URLs survive restarts,
     # compose down/up and image updates.
+    #
+    # NOTE: deliberately NO depends_on for monitor — a broken monitor must
+    # never keep the tunnel (and with it the SSH route) down.
     # Routes:
-    #   temperature -> caddy:80        the temperature page (always on)
+    #   temperature -> monitor:8080     the temperature page (always on)
     #   ssh -> host.docker.internal:22   the Pi's own sshd, TLS-wrapped —
     #   OPT-IN via SSH_ROUTE in .env (setup.sh asks); see the README's SSH
     #   section for the client-side setup and the security notes
-    command: up temperature=caddy:80 ${SSH_ROUTE} --dir /state
+    command: up temperature=monitor:8080 ${SSH_ROUTE} --dir /state
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
