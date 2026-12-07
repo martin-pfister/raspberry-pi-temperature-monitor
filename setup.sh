@@ -65,14 +65,16 @@ if ! getent group temper >/dev/null; then
     echo "## created group temper (GID $GID)"
 fi
 RULE=/etc/udev/rules.d/99-tempsensor.rules
-NEW_RULE='SUBSYSTEM=="hidraw", ATTRS{idVendor}=="0c45", ATTRS{idProduct}=="7401", MODE="0660", GROUP="temper"'
-if [ ! -f "$RULE" ] || ! grep -qF 'SUBSYSTEM=="hidraw"' "$RULE"; then
-    # replaces the old usb-subsystem rule (if present) — the sensor is read
-    # through /dev/hidrawN now
+# every USB ID the monitor can read (monitor/temper/temper.go)
+SENSOR_IDS="0c45:7401 413d:2107 1a86:e025 3553:a001"
+NEW_RULE=$(for ID in $SENSOR_IDS; do
+    printf 'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="%s", ATTRS{idProduct}=="%s", MODE="0660", GROUP="temper"\n' "${ID%%:*}" "${ID##*:}"
+done)
+if [ "$(cat "$RULE" 2>/dev/null)" != "$NEW_RULE" ]; then
     echo "$NEW_RULE" | sudo tee "$RULE" >/dev/null
     sudo udevadm control --reload
     sudo udevadm trigger --action=add --subsystem-match=hidraw 2>/dev/null || true
-    echo "## installed $RULE (hidraw rule)"
+    echo "## installed $RULE (hidraw rule for $SENSOR_IDS)"
 fi
 HIDRAW_MAJOR=$(grep -E '\bhidraw$' /proc/devices | awk '{print $1}' | head -1)
 if [ -n "$HIDRAW_MAJOR" ]; then
@@ -87,7 +89,7 @@ if [ -d /sys/bus/usb/devices ]; then
     SENSOR_FOUND=""
     for D in /sys/bus/usb/devices/*/; do
         V=$(cat "$D/idVendor" 2>/dev/null || true); P=$(cat "$D/idProduct" 2>/dev/null || true)
-        if [ "$V" = "0c45" ] && [ "$P" = "7401" ]; then
+        if [ -n "$V" ] && [[ " $SENSOR_IDS " == *" $V:$P "* ]]; then
             SENSOR_FOUND="${D%/}"
             break
         fi
@@ -96,7 +98,7 @@ if [ -d /sys/bus/usb/devices ]; then
         echo "## TEMPer sensor present at $SENSOR_FOUND ($(cat "$SENSOR_FOUND/product" 2>/dev/null)); hidraw nodes:"
         ls -l /dev/hidraw* 2>/dev/null || warn "no /dev/hidraw* nodes — the sensor's HID driver may be detached (replug or udevadm trigger)"
     else
-        warn "TEMPer sensor (0c45:7401) not found on USB — plug it in, then re-run ./setup.sh."
+        warn "no supported TEMPer sensor ($SENSOR_IDS) found on USB — plug it in, then re-run ./setup.sh."
     fi
 fi
 
